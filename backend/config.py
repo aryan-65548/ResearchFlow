@@ -19,5 +19,7 @@ SMTP_PORT = int(os.getenv("SMTP_PORT", "1025"))
 SMTP_USER = os.getenv("SMTP_USER", "")
 SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
 SMTP_FROM = os.getenv("SMTP_FROM", "ResearchFlow <noreply@localhost>")
+
 MAX_PDF_BYTES = 25 * 1024 * 1024
 MAX_PDF_PAGES = 500
+MAX_USER_BYTES = 250 * 1024 * 1024
