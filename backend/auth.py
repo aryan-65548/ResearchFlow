@@ -132,6 +132,56 @@ def current_user(access: Annotated[str | None, Cookie()] = None) -> User:
 CurrentUser = Annotated[User, Depends(current_user)]
 
 
+# Email codes
+
+
+def _hash_code(user_id: UUID, purpose: Purpose, code: str) -> bytes:
+    # Keyed, because an 8-digit code is quick to guess from a plain hash.
+    return hmac.digest(JWT_SECRET.encode(), f"{purpose}:{user_id}:{code}".encode(), "sha256")
+
+
+def _send_code(email: str, purpose: Purpose):
+    """Runs after the response is sent, so timing does not reveal which emails exist."""
+    user = _find_user(email)
+    if not user:
+        return
+    if purpose == "verify" and user["verified_at"]:
+        mail.send(
+            email, "You already have a ResearchFlow account",
+            "Someone tried to register with this email, but it already has an account.\n\n"
+            "If this was you, log in or reset your password. Otherwise, ignore this email.",
+        )
+        return
+    code = f"{secrets.randbelow(10**8):08d}"
+    with pool.connection() as conn:
+        conn.execute(
+            "INSERT INTO email_codes (user_id, purpose, code_hash, expires_at)"
+            " VALUES (%s, %s, %s, now() + make_interval(mins => %s))"
+            " ON CONFLICT (user_id, purpose) DO UPDATE SET"
+            " code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0",
+            (user["id"], purpose, _hash_code(user["id"], purpose, code), CODE_MINUTES),
+        )
+    action = "verify your email" if purpose == "verify" else "reset your password"
+    mail.send(
+        email, f"Your ResearchFlow code to {action}",
+        f"Your code to {action} is {code}\n\nIt expires in {CODE_MINUTES} minutes."
+        " If you did not ask for it, ignore this email.",
+    )
+
+
+def _use_code(conn, user_id: UUID, purpose: Purpose, code: str) -> bool:
+    """Returns False rather than raising, so the caller's transaction commits the attempt count."""
+    row = conn.execute(
+        "UPDATE email_codes SET attempts = attempts + 1"
+        " WHERE user_id = %s AND purpose = %s AND attempts < %s AND expires_at > now() RETURNING code_hash",
+        (user_id, purpose, CODE_ATTEMPTS),
+    ).fetchone()
+    if not row or not hmac.compare_digest(row["code_hash"], _hash_code(user_id, purpose, code)):
+        return False
+    conn.execute("DELETE FROM email_codes WHERE user_id = %s AND purpose = %s", (user_id, purpose))
+    return True
+
+
 @router.post("/register", status_code=201)
 def register(credentials: Credentials, response: Response) -> User:
     password_hash = hash_password(credentials.password)
