@@ -42,3 +42,29 @@ def sql(query, *args):
     with pool.connection() as conn:
         cur = conn.execute(query, args)
         return cur.fetchall() if cur.description else None
+
+
+@pytest.fixture(scope="module")
+def server():
+    with TestClient(app, base_url="https://testserver"):
+        yield
+
+
+@pytest.fixture
+def new_user(server):
+    sql("TRUNCATE users CASCADE")
+
+    def make(email):
+        client = TestClient(app, base_url="https://testserver")
+        assert client.post("/auth/register", json={"email": email, "password": PASSWORD}).status_code == 201
+        return client
+    return make
+
+
+@pytest.fixture
+def alice(new_user):
+    return new_user("alice@example.com")
+
+
+def upload(client, data=PDF, filename="paper.pdf"):
+    return client.post("/papers", params={"filename": filename}, content=data)
