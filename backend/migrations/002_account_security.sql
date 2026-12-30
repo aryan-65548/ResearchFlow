@@ -27,3 +27,7 @@ CREATE TABLE rate_limits (
     count       int NOT NULL,
     window_ends timestamptz NOT NULL
 );
+
+ALTER TABLE papers ADD COLUMN size_bytes bigint;
+UPDATE papers SET size_bytes = octet_length(f.data) FROM paper_files f WHERE f.paper_id = papers.id;
+ALTER TABLE papers ALTER COLUMN size_bytes SET NOT NULL;
