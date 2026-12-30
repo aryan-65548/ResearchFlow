@@ -69,8 +69,29 @@ def _check_password(email: str, password: str) -> dict | None:
     return user if user and valid else None
 
 
+# Sessions
+
+
 def _hash_token(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
+
+
+def _set_cookie(response: Response, name: str, value: str, max_age: timedelta):
+    response.set_cookie(
+        name, value, max_age=int(max_age.total_seconds()), path="/auth" if name == REFRESH else "/",
+        httponly=True, secure=COOKIE_SECURE, samesite="lax",
+    )
+
+
+def _set_access(response: Response, user: User):
+    lifetime = timedelta(minutes=ACCESS_MINUTES)
+    claims = {"sub": str(user.id), "email": user.email, "exp": datetime.now(UTC) + lifetime}
+    _set_cookie(response, ACCESS, jwt.encode(claims, JWT_SECRET, algorithm="HS256"), lifetime)
+
+
+def _clear_cookies(response: Response):
+    for name in (ACCESS, REFRESH):
+        _set_cookie(response, name, "", timedelta(0))
 
 
 class Credentials(EmailOnly):
@@ -90,29 +111,22 @@ class Message(BaseModel):
     detail: str
 
 
-def _start_session(conn, user_id: UUID, response: Response):
+def _start_session(conn, user: User, response: Response):
     token = secrets.token_urlsafe(32)
-    conn.execute("DELETE FROM sessions WHERE expires_at < now()")
     conn.execute(
-        "INSERT INTO sessions VALUES (%s, %s, now() + make_interval(days => %s))",
-        (_hash_token(token), user_id, SESSION_DAYS),
+        "INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (%s, %s, now() + make_interval(days => %s))",
+        (user.id, _hash_token(token), SESSION_DAYS),
     )
-    response.set_cookie(
-        COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, secure=COOKIE_SECURE, samesite="lax"
-    )
+    _set_cookie(response, REFRESH, token, timedelta(days=SESSION_DAYS))
+    _set_access(response, user)
 
 
-def current_user(session: Annotated[str | None, Cookie()] = None) -> User:
-    if session:
-        with pool.connection() as conn:
-            row = conn.execute(
-                "SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id"
-                " WHERE s.token_hash = %s AND s.expires_at > now()",
-                (_hash_token(session),),
-            ).fetchone()
-        if row:
-            return User(**row)
-    raise HTTPException(401, "Not logged in")
+def current_user(access: Annotated[str | None, Cookie()] = None) -> User:
+    try:
+        claims = jwt.decode(access or "", JWT_SECRET, algorithms=["HS256"], options={"require": ["exp", "sub"]})
+    except jwt.InvalidTokenError:
+        raise HTTPException(401, "Not logged in") from None
+    return User(id=claims["sub"], email=claims["email"])
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
