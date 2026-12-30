@@ -33,3 +33,18 @@ CREATE TABLE papers (
     UNIQUE (user_id, sha256)
 );
 CREATE INDEX ON papers (run_after) WHERE status IN ('queued', 'processing');
+
+CREATE TABLE paper_files (
+    paper_id uuid PRIMARY KEY REFERENCES papers ON DELETE CASCADE,
+    data     bytea NOT NULL
+);
+
+CREATE TABLE chunks (
+    id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    paper_id  uuid NOT NULL REFERENCES papers ON DELETE CASCADE,
+    ordinal   int NOT NULL,
+    page      int NOT NULL,
+    text      text NOT NULL,
+    embedding vector(384) NOT NULL,
+    UNIQUE (paper_id, ordinal)
+);
