@@ -168,3 +168,51 @@ def test_unusable_pdf_fails_with_a_reason(alice, data, message):
     worker.run_once(FakeEmbedder())
     result = alice.get(f"/papers/{paper}").json()
     assert result["status"] == "failed" and message in result["error"]
+
+
+def test_crash_retries_then_fails_then_reupload_restarts(alice):
+    paper = upload(alice).json()["id"]
+    for _ in range(worker.MAX_ATTEMPTS):
+        assert worker.run_once(BrokenEmbedder())
+        assert not worker.run_once(BrokenEmbedder()), "a retry must wait"
+        sql("UPDATE papers SET run_after = now()")
+    result = alice.get(f"/papers/{paper}").json()
+    assert result["status"] == "failed" and "secret" not in result["error"]
+    assert not worker.run_once(FakeEmbedder())
+
+    assert upload(alice).json()["status"] == "queued"
+    worker.run_once(FakeEmbedder())
+    assert alice.get(f"/papers/{paper}").json()["status"] == "ready"
+
+
+def test_worker_that_lost_its_claim_cannot_write(alice):
+    upload(alice)
+    slow = worker.claim()
+    assert worker.claim() is None
+    sql("UPDATE papers SET run_after = now()")
+    current = worker.claim()
+    worker.process(slow, FakeEmbedder())
+    worker._fail(slow, "late", retry=False)
+    assert sql("SELECT status FROM papers") == [{"status": "processing"}]
+    worker.process(current, FakeEmbedder())
+    assert sql("SELECT status FROM papers") == [{"status": "ready"}]
+
+
+def test_paper_that_keeps_killing_workers_is_given_up(alice):
+    upload(alice)
+    for _ in range(worker.MAX_ATTEMPTS):
+        assert worker.claim()
+        sql("UPDATE papers SET run_after = now()")
+    assert worker.claim() is None
+    assert sql("SELECT status FROM papers") == [{"status": "failed"}]
+
+
+def test_concurrent_workers_never_share_a_paper(alice):
+    for i in range(6):
+        upload(alice, make_pdf(f"paper {i}"))
+    claimed = []
+    threads = [threading.Thread(target=lambda: claimed.append(worker.claim())) for _ in range(6)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    ids = [job["id"] for job in claimed if job]
+    assert len(ids) == len(set(ids)) == 6
