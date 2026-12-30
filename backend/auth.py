@@ -24,6 +24,19 @@ CODE_ATTEMPTS = 5
 # Two tabs can refresh with the same token at once. A later reuse means the token was copied.
 REUSE_GRACE_SECONDS = 30
 
+Purpose = Literal["verify", "reset"]
+Email = Annotated[
+    str,
+    Field(max_length=254, pattern=r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"),
+    AfterValidator(str.lower),
+]
+Password = Annotated[str, Field(min_length=10, max_length=128)]
+Code = Annotated[str, Field(pattern=r"^[0-9]{8}$")]
+
+
+class EmailOnly(BaseModel):
+    email: Email
+
 COOKIE = "session"
 
 
@@ -45,22 +58,36 @@ def _scrypt(password: str, salt: bytes) -> bytes:
 _DUMMY_HASH = hash_password(secrets.token_hex())
 
 
+def _find_user(email: str) -> dict | None:
+    with pool.connection() as conn:
+        return conn.execute("SELECT * FROM users WHERE email = %s", (email,)).fetchone()
+
+
+def _check_password(email: str, password: str) -> dict | None:
+    user = _find_user(email)
+    valid = verify_password(password, user["password_hash"] if user else _DUMMY_HASH)
+    return user if user and valid else None
+
+
 def _hash_token(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
 
 
-class Credentials(BaseModel):
-    email: Annotated[
-        str,
-        Field(max_length=254, pattern=r"^[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[^@\s\x00-\x1f]+$"),
-        AfterValidator(str.lower),
-    ]
-    password: Annotated[str, Field(min_length=10, max_length=128)]
+class Credentials(EmailOnly):
+    password: Password
+
+
+class CredentialsWithCode(Credentials):
+    code: Code
 
 
 class User(BaseModel):
     id: UUID
     email: str
+
+
+class Message(BaseModel):
+    detail: str
 
 
 def _start_session(conn, user_id: UUID, response: Response):
