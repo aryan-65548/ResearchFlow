@@ -1,37 +1,19 @@
 import streamlit as st
+from core.translator import Translator
+from ui.pipeline import get_chunk_count
 
-def render_sidebar():
+
+def render_sidebar() -> dict:
     with st.sidebar:
-        st.title(" Settings")
+        st.title("Settings")
         st.divider()
 
-        # Model selection
-        st.subheader(" Model")
-        model = st.selectbox(
-            "Groq Model",
-            options=[
-                "llama-3.3-70b-versatile",
-                "llama-3.1-8b-instant",
-                "openai/gpt-oss-120b",
-                "openai/gpt-oss-20b",
-                "gemma2-9b-it"
-            ],
-            index=0
-        )
+        st.subheader("Model")
+        model = st.selectbox("Groq Model", options=["openai/gpt-oss-120b", "openai/gpt-oss-20b"])
 
-        # Language selection
-        st.subheader(" Translation Language")
-        language = st.selectbox(
-            "Target Language",
-            options=[
-                "Hindi", "Gujarati", "Spanish", "French", "German",
-                "Chinese", "Japanese", "Arabic", "Portuguese", "Italian",
-                "Korean", "Russian", "Dutch", "Turkish", "Bengali"
-            ],
-            index=0
-        )
+        st.subheader("Translation Language")
+        language = st.selectbox("Target Language", options=Translator.SUPPORTED_LANGUAGES)
 
-        # Retrieval settings
         st.subheader("RAG Settings")
         n_results = st.slider(
             "Chunks to retrieve",
@@ -40,7 +22,6 @@ def render_sidebar():
             value=5,
             help="More chunks = more context but slower response"
         )
-
         chunk_size = st.slider(
             "Chunk size",
             min_value=200,
@@ -52,34 +33,18 @@ def render_sidebar():
 
         st.divider()
 
-        # Uploaded papers list
-        st.subheader(" Loaded Papers")
-        if "processed_papers" in st.session_state and st.session_state.processed_papers:
-            for paper in st.session_state.processed_papers:
-                st.success(f" {paper}")
-        else:
+        st.subheader("Loaded Papers")
+        for paper in st.session_state.processed_papers:
+            st.success(paper)
+        if not st.session_state.processed_papers:
             st.info("No papers loaded yet")
 
         st.divider()
 
-        # Live stats
-        st.subheader(" Stats")
-        if "processed_papers" in st.session_state:
-            st.metric("Papers Loaded", len(st.session_state.processed_papers))
-
-        if "chat_history" in st.session_state:
-            st.metric("Messages Exchanged", len(st.session_state.chat_history))
-
-        if "vector_store" in st.session_state:
-            try:
-                count = st.session_state.vector_store.get_collection_count("research_papers")
-                st.metric("Chunks in DB", count)
-            except:
-                pass
-
-        st.divider()
-        st.caption("Research Paper Translator v1.0")
-        st.caption("Powered by Groq + ChromaDB")
+        st.subheader("Stats")
+        st.metric("Papers Loaded", len(st.session_state.processed_papers))
+        st.metric("Messages Exchanged", len(st.session_state.chat_history))
+        st.metric("Chunks in DB", get_chunk_count())
 
     return {
         "model": model,

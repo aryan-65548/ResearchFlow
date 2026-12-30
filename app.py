@@ -5,38 +5,32 @@ from ui.chat import render_chat_page
 from ui.translate import render_translate_page
 
 st.set_page_config(
-    page_title="Research Paper Translator",
+    page_title="ResearchFlow",
     page_icon="📄",
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-# Initialize session state
-if "processed_papers" not in st.session_state:
-    st.session_state.processed_papers = []
+st.session_state.setdefault("processed_papers", [])
+st.session_state.setdefault("papers_metadata", {})
+st.session_state.setdefault("papers_text", {})
+st.session_state.setdefault("chat_history", [])
 
-if "chat_history" not in st.session_state:
-    st.session_state.chat_history = []
+st.title("ResearchFlow")
+st.caption("Embeddings run locally. Questions, paper excerpts and text to translate are sent to Groq.")
 
-# Header
-st.title(" Research Paper Translator")
-st.caption("Powered by Ollama + ChromaDB + LangChain — 100% local, 100% private")
-
-# Welcome banner — only show if no papers loaded
 if not st.session_state.processed_papers:
     st.info("""
-     Welcome! Here's how to get started:
-    1. ⚙️ Configure your model and language in the **sidebar**
-    2.  Upload a research paper PDF in the **Upload tab**
-    3.  Ask questions in the **Chat tab**
-    4.  Translate sections in the **Translate tab**
+    Here's how to get started:
+    1. Pick a model and language in the **sidebar**
+    2. Upload a research paper PDF in the **Upload tab**
+    3. Ask questions in the **Chat tab**
+    4. Translate sections in the **Translate tab**
     """)
 
-# Render sidebar
 settings = render_sidebar()
 
-# Tabs
-tab1, tab2, tab3 = st.tabs([" Upload", " Chat", " Translate"])
+tab1, tab2, tab3 = st.tabs(["Upload", "Chat", "Translate"])
 
 with tab1:
     render_upload_page(settings)

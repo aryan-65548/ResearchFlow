@@ -13,7 +13,7 @@ ResearchFlow is a research assistant built with RAG (Retrieval Augmented Generat
 - **Translation** — translate any section into 15 languages with technical term accuracy
 - **Simplify** — convert complex academic text into plain English
 - **arXiv Search** — search and import papers directly from arXiv
-- **Paper Recommender** — get AI-powered recommendations based on your uploaded papers
+- **Paper Recommender** — get recommendations based on your uploaded papers
 - **Fast cloud inference** — powered by Groq's LPU-based API, no local GPU needed
 
 ---
@@ -24,7 +24,7 @@ ResearchFlow is a research assistant built with RAG (Retrieval Augmented Generat
 |---|---|
 | Frontend | Streamlit |
 | RAG Orchestration | LangChain |
-| LLM | Groq API (llama-3.3-70b-versatile / llama-3.1-8b-instant) |
+| LLM | Groq API (openai/gpt-oss-120b / openai/gpt-oss-20b) |
 | Embeddings | sentence-transformers (all-MiniLM-L6-v2) |
 | Vector Store | ChromaDB |
 | PDF Parsing | PyMuPDF |
@@ -54,7 +54,7 @@ source venv/bin/activate  # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 
 # Add your Groq API key
-cp .env.example .env   # then edit .env and paste your key
+echo 'GROQ_API_KEY=your_groq_api_key_here' > .env
 ```
 
 ### Run
@@ -93,7 +93,7 @@ The same `GROQ_API_KEY` env var works for any other host (Render, Railway, Huggi
 ## Project Structure
 
 ```
-lexara/
+ResearchFlow/
 ├── app.py                  # Streamlit entry point
 ├── requirements.txt
 ├── core/
@@ -105,6 +105,7 @@ lexara/
 │   ├── translator.py       # LLM translation + QA
 │   └── arxiv_client.py     # arXiv search + recommender
 ├── ui/
+│   ├── pipeline.py         # Shared PDF ingestion and session objects
 │   ├── sidebar.py
 │   ├── upload.py
 │   ├── chat.py
