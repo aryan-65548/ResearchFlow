@@ -100,3 +100,19 @@ def test_duplicate_and_invalid_registration(alice):
     assert register("not-an-email") == 422
     assert register("nul\x00@example.com") == 422
     assert register("bob@example.com", "short") == 422
+
+
+def test_papers_are_private(alice, new_user):
+    bob = new_user("bob@example.com")
+    paper = upload(alice).json()["id"]
+    for call in (bob.get, bob.delete):
+        assert call(f"/papers/{paper}").status_code == 404
+    assert bob.get(f"/papers/{paper}/file").status_code == 404
+    assert bob.get("/papers").json() == []
+    assert upload(bob).json()["id"] != paper, "the same file gives each user their own paper"
+    assert alice.get(f"/papers/{paper}/file").content == PDF
+
+    anonymous = TestClient(app, base_url="https://testserver")
+    assert upload(anonymous).status_code == 401
+    assert anonymous.get("/papers").status_code == 401
+    assert anonymous.get(f"/papers/{paper}/file").status_code == 401
