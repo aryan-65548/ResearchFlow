@@ -1,16 +1,28 @@
 import hashlib
 import hmac
 import secrets
-from typing import Annotated
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
+import jwt
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Request, Response
 from pydantic import AfterValidator, BaseModel, Field
 
-from backend.config import COOKIE_SECURE, SESSION_DAYS
+from backend import mail, ratelimit
+from backend.config import ACCESS_MINUTES, COOKIE_SECURE, JWT_SECRET, SESSION_DAYS
 from backend.db import pool
 
+if len(JWT_SECRET) < 32:
+    raise RuntimeError("Set JWT_SECRET to at least 32 random characters. See .env.example.")
+
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+ACCESS, REFRESH = "access", "refresh"
+CODE_MINUTES = 15
+CODE_ATTEMPTS = 5
+# Two tabs can refresh with the same token at once. A later reuse means the token was copied.
+REUSE_GRACE_SECONDS = 30
 
 COOKIE = "session"
 
