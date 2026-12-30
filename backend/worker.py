@@ -98,3 +98,27 @@ def run_once(embedder: Embedder) -> bool:
         log.exception("Paper %s failed on attempt %s", job["id"], job["attempts"])
         _fail(job, "Something went wrong while processing this paper", retry=job["attempts"] < MAX_ATTEMPTS)
     return True
+
+
+def main():
+    logging.basicConfig(level=logging.INFO)
+    stop = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: stop.set())
+
+    migrate()
+    embedder = Embedder()
+    with pool:
+        log.info("Worker ready")
+        while not stop.is_set():
+            try:
+                busy = run_once(embedder)
+            except Exception:
+                log.exception("Could not reach the job queue")
+                busy = False
+            if not busy:
+                stop.wait(POLL_SECONDS)
+
+
+if __name__ == "__main__":
+    main()
