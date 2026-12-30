@@ -37,7 +37,22 @@ Code = Annotated[str, Field(pattern=r"^[0-9]{8}$")]
 class EmailOnly(BaseModel):
     email: Email
 
-COOKIE = "session"
+
+class Credentials(EmailOnly):
+    password: Password
+
+
+class CredentialsWithCode(Credentials):
+    code: Code
+
+
+class User(BaseModel):
+    id: UUID
+    email: str
+
+
+class Message(BaseModel):
+    detail: str
 
 
 def hash_password(password: str) -> str:
@@ -92,23 +107,6 @@ def _set_access(response: Response, user: User):
 def _clear_cookies(response: Response):
     for name in (ACCESS, REFRESH):
         _set_cookie(response, name, "", timedelta(0))
-
-
-class Credentials(EmailOnly):
-    password: Password
-
-
-class CredentialsWithCode(Credentials):
-    code: Code
-
-
-class User(BaseModel):
-    id: UUID
-    email: str
-
-
-class Message(BaseModel):
-    detail: str
 
 
 def _start_session(conn, user: User, response: Response):
@@ -297,6 +295,34 @@ def logout(response: Response, refresh: Annotated[str | None, Cookie()] = None):
         token_hash = _hash_token(refresh)
         with pool.connection() as conn:
             conn.execute("DELETE FROM sessions WHERE token_hash = %s OR previous_hash = %s", (token_hash, token_hash))
+    _clear_cookies(response)
+
+
+@router.post("/forgot-password", status_code=202)
+def forgot_password(body: EmailOnly, request: Request, tasks: BackgroundTasks) -> Message:
+    _limit_mail(request, body.email)
+    tasks.add_task(_send_code, body.email, "reset")
+    return CHECK_EMAIL
+
+
+@router.post("/reset-password", status_code=204)
+def reset_password(body: CredentialsWithCode, request: Request, response: Response):
+    """Sets a new password and logs out every device."""
+    _limit_guesses(request, body.email)
+    password_hash = hash_password(body.password)
+    user = _find_user(body.email)
+    with pool.connection() as conn:
+        done = user and _use_code(conn, user["id"], "reset", body.code)
+        if done:
+            # Receiving the code also proves ownership of the email.
+            conn.execute(
+                "UPDATE users SET password_hash = %s, verified_at = coalesce(verified_at, now()) WHERE id = %s",
+                (password_hash, user["id"]),
+            )
+            conn.execute("DELETE FROM sessions WHERE user_id = %s", (user["id"],))
+    if not done:
+        raise HTTPException(400, BAD_CODE)
+    ratelimit.reset(f"guess:email:{body.email}")
     _clear_cookies(response)
 
 
