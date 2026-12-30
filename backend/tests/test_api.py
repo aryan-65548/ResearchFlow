@@ -68,3 +68,35 @@ def alice(new_user):
 
 def upload(client, data=PDF, filename="paper.pdf"):
     return client.post("/papers", params={"filename": filename}, content=data)
+
+
+def test_session_lifecycle(alice):
+    assert alice.get("/auth/me").json()["email"] == "alice@example.com"
+    old = alice.cookies["session"]
+    assert alice.post("/auth/logout").status_code == 204
+    assert alice.get("/auth/me").status_code == 401
+    alice.cookies["session"] = old
+    assert alice.get("/auth/me").status_code == 401, "logout must revoke the session on the server"
+    alice.cookies.clear()
+
+    bad = alice.post("/auth/login", json={"email": "alice@example.com", "password": "wrong password"})
+    unknown = alice.post("/auth/login", json={"email": "nobody@example.com", "password": PASSWORD})
+    assert (bad.status_code, bad.json()) == (unknown.status_code, unknown.json()) == (401, bad.json())
+    ok = alice.post("/auth/login", json={"email": "Alice@Example.com", "password": PASSWORD})
+    assert ok.status_code == 200
+    cookie = ok.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "secure" in cookie and "samesite=lax" in cookie
+
+
+def test_expired_session_is_rejected(alice):
+    sql("UPDATE sessions SET expires_at = now() - interval '1 second'")
+    assert alice.get("/auth/me").status_code == 401
+
+
+def test_duplicate_and_invalid_registration(alice):
+    def register(email, password=PASSWORD):
+        return alice.post("/auth/register", json={"email": email, "password": password}).status_code
+    assert register("ALICE@example.com") == 409
+    assert register("not-an-email") == 422
+    assert register("nul\x00@example.com") == 422
+    assert register("bob@example.com", "short") == 422
