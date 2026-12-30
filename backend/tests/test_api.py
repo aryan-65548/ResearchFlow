@@ -216,3 +216,7 @@ def test_concurrent_workers_never_share_a_paper(alice):
     [t.join() for t in threads]
     ids = [job["id"] for job in claimed if job]
     assert len(ids) == len(set(ids)) == 6
+
+
+def test_migrations_can_run_again(server):
+    migrate()
