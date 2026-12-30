@@ -64,3 +64,50 @@ def _store(user_id: UUID, filename: str, data: bytes) -> Paper:
             "INSERT INTO paper_files VALUES (%s, %s) ON CONFLICT DO NOTHING", (row["id"], data)
         )
     return Paper(**row)
+
+
+@router.get("")
+def list_papers(user: CurrentUser) -> list[Paper]:
+    with pool.connection() as conn:
+        rows = conn.execute(
+            f"SELECT {COLUMNS} FROM papers WHERE user_id = %s ORDER BY created_at DESC", (user.id,)
+        ).fetchall()
+    return [Paper(**row) for row in rows]
+
+
+@router.get("/{paper_id}")
+def get_paper(paper_id: UUID, user: CurrentUser) -> Paper:
+    with pool.connection() as conn:
+        row = conn.execute(
+            f"SELECT {COLUMNS} FROM papers WHERE id = %s AND user_id = %s", (paper_id, user.id)
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Paper not found")
+    return Paper(**row)
+
+
+@router.get("/{paper_id}/file")
+def get_file(paper_id: UUID, user: CurrentUser) -> Response:
+    with pool.connection() as conn:
+        row = conn.execute(
+            "SELECT f.data FROM paper_files f JOIN papers p ON p.id = f.paper_id"
+            " WHERE p.id = %s AND p.user_id = %s",
+            (paper_id, user.id),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Paper not found")
+    return Response(
+        row["data"],
+        media_type="application/pdf",
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private"},
+    )
+
+
+@router.delete("/{paper_id}", status_code=204)
+def delete_paper(paper_id: UUID, user: CurrentUser):
+    with pool.connection() as conn:
+        deleted = conn.execute(
+            "DELETE FROM papers WHERE id = %s AND user_id = %s", (paper_id, user.id)
+        ).rowcount
+    if not deleted:
+        raise HTTPException(404, "Paper not found")
