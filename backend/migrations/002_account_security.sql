@@ -12,3 +12,18 @@ CREATE TABLE sessions (
 );
 CREATE INDEX ON sessions (user_id);
 CREATE INDEX ON sessions (previous_hash);
+
+CREATE TABLE email_codes (
+    user_id    uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    purpose    text NOT NULL CHECK (purpose IN ('verify', 'reset')),
+    code_hash  bytea NOT NULL,
+    attempts   int NOT NULL DEFAULT 0,
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY (user_id, purpose)
+);
+
+CREATE TABLE rate_limits (
+    key         text PRIMARY KEY,
+    count       int NOT NULL,
+    window_ends timestamptz NOT NULL
+);
