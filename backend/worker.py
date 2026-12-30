@@ -74,3 +74,27 @@ def process(job: dict, embedder: Embedder):
         with conn.cursor().copy("COPY chunks (paper_id, ordinal, page, text, embedding) FROM STDIN") as copy:
             for ordinal, ((page, text), embedding) in enumerate(zip(chunks, embeddings, strict=True)):
                 copy.write_row((job["id"], ordinal, page, text, str(embedding)))
+
+
+def _fail(job: dict, error: str, retry: bool):
+    with pool.connection() as conn:
+        conn.execute(
+            "UPDATE papers SET status = %s, error = %s, run_after = now() + make_interval(secs => %s)"
+            " WHERE id = %s AND claim_id = %s AND status = 'processing'",
+            ("queued" if retry else "failed", error, 30 * job["attempts"], job["id"], job["claim_id"]),
+        )
+
+
+def run_once(embedder: Embedder) -> bool:
+    """Processes one paper. Returns False when none is due."""
+    job = claim()
+    if not job:
+        return False
+    try:
+        process(job, embedder)
+    except ValueError as e:
+        _fail(job, str(e), retry=False)
+    except Exception:
+        log.exception("Paper %s failed on attempt %s", job["id"], job["attempts"])
+        _fail(job, "Something went wrong while processing this paper", retry=job["attempts"] < MAX_ATTEMPTS)
+    return True
