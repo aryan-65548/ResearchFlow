@@ -192,19 +192,58 @@ def _limit_guesses(request: Request, email: str):
     ratelimit.hit(f"guess:email:{email}", limit=10, minutes=15)
 
 
-@router.post("/register", status_code=201)
-def register(credentials: Credentials, response: Response) -> User:
-    password_hash = hash_password(credentials.password)
+# Routes. Those that take an email answer the same way whether or not it has an account.
+
+CHECK_EMAIL = Message(detail="If this email can be used, a message is on its way.")
+BAD_CODE = "Wrong or expired code"
+
+
+@router.post("/register", status_code=202)
+def register(body: Credentials, request: Request, tasks: BackgroundTasks) -> Message:
+    _limit_mail(request, body.email)
+    password_hash = hash_password(body.password)
     with pool.connection() as conn:
-        row = conn.execute(
-            "INSERT INTO users (email, password_hash) VALUES (%s, %s)"
-            " ON CONFLICT (email) DO NOTHING RETURNING id, email",
-            (credentials.email, password_hash),
-        ).fetchone()
-        if not row:
-            raise HTTPException(409, "An account with this email already exists")
-        _start_session(conn, row["id"], response)
-    return User(**row)
+        # Registering again replaces the password only while nobody has proved they own the email.
+        conn.execute(
+            "INSERT INTO users AS u (email, password_hash) VALUES (%s, %s)"
+            " ON CONFLICT (email) DO UPDATE SET password_hash = excluded.password_hash"
+            " WHERE u.verified_at IS NULL",
+            (body.email, password_hash),
+        )
+    tasks.add_task(_send_code, body.email, "verify")
+    return CHECK_EMAIL
+
+
+@router.post("/resend-code", status_code=202)
+def resend_code(body: EmailOnly, request: Request, tasks: BackgroundTasks) -> Message:
+    _limit_mail(request, body.email)
+    tasks.add_task(_send_code, body.email, "verify")
+    return CHECK_EMAIL
+
+
+@router.post("/verify-email")
+def verify_email(body: CredentialsWithCode, request: Request, response: Response) -> User:
+    """
+    Verifies the email and logs in. The password is required so that someone who registered
+    another person's email cannot have the real owner activate the account for them.
+    """
+    _limit_guesses(request, body.email)
+    row = _check_password(body.email, body.password)
+    if not row:
+        raise HTTPException(400, BAD_CODE)
+    user = User(id=row["id"], email=row["email"])
+    with pool.connection() as conn:
+        # The password is matched again here in case another registration replaced it meanwhile.
+        verified = _use_code(conn, user.id, "verify", body.code) and conn.execute(
+            "UPDATE users SET verified_at = now() WHERE id = %s AND password_hash = %s",
+            (user.id, row["password_hash"]),
+        ).rowcount
+        if verified:
+            _start_session(conn, user, response)
+    if not verified:
+        raise HTTPException(400, BAD_CODE)
+    ratelimit.reset(f"guess:email:{body.email}")
+    return user
 
 
 @router.post("/login")
