@@ -247,17 +247,18 @@ def verify_email(body: CredentialsWithCode, request: Request, response: Response
 
 
 @router.post("/login")
-def login(credentials: Credentials, response: Response) -> User:
-    with pool.connection() as conn:
-        row = conn.execute(
-            "SELECT id, email, password_hash FROM users WHERE email = %s", (credentials.email,)
-        ).fetchone()
-    valid = verify_password(credentials.password, row["password_hash"] if row else _DUMMY_HASH)
-    if not row or not valid:
+def login(body: Credentials, request: Request, response: Response) -> User:
+    _limit_guesses(request, body.email)
+    row = _check_password(body.email, body.password)
+    if not row:
         raise HTTPException(401, "Wrong email or password")
+    if not row["verified_at"]:
+        raise HTTPException(403, "Verify your email first")
+    ratelimit.reset(f"guess:email:{body.email}")
+    user = User(id=row["id"], email=row["email"])
     with pool.connection() as conn:
-        _start_session(conn, row["id"], response)
-    return User(id=row["id"], email=row["email"])
+        _start_session(conn, user, response)
+    return user
 
 
 @router.post("/logout", status_code=204)
