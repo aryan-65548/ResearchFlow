@@ -67,6 +67,30 @@ Open `http://localhost:8501` in your browser.
 
 ---
 
+## Backend (in progress)
+
+A FastAPI service is replacing the Streamlit app. It has accounts, private papers and background PDF processing. Search and chat are still only in the Streamlit app.
+
+You need Docker for Postgres. Run each command from the repo root, with the API and the worker in separate terminals:
+
+```bash
+docker compose up -d --wait                 # Postgres with pgvector on port 5440
+python -m uvicorn backend.main:app --reload # API docs at http://localhost:8000/docs
+python -m backend.worker                    # Processes uploaded PDFs
+```
+
+The API and the worker both apply database migrations when they start. Set `DATABASE_URL` to use another database. Safari rejects the login cookie on `http://localhost` unless you set `COOKIE_SECURE=0`.
+
+Run the tests against a separate database, because they wipe it:
+
+```bash
+pip install -r requirements-dev.txt
+docker compose exec db createdb -U researchflow researchflow_test
+TEST_DATABASE_URL=postgresql://researchflow:researchflow@localhost:5440/researchflow_test python -m pytest backend
+```
+
+---
+
 ## Deployment (Streamlit Community Cloud)
 
 1. Push this repo to GitHub (make sure `.env` is **not** committed — it's in `.gitignore`).
