@@ -1,6 +1,7 @@
 import logging
 import signal
 import threading
+import time
 
 import fitz
 
@@ -15,6 +16,7 @@ log = logging.getLogger("worker")
 MAX_ATTEMPTS = 3
 CLAIM_MINUTES = 15
 POLL_SECONDS = 1
+CLEANUP_SECONDS = 3600
 
 
 def claim() -> dict | None:
@@ -100,6 +102,13 @@ def run_once(embedder: Embedder) -> bool:
     return True
 
 
+def cleanup():
+    with pool.connection() as conn:
+        conn.execute("DELETE FROM sessions WHERE expires_at < now()")
+        conn.execute("DELETE FROM email_codes WHERE expires_at < now()")
+        conn.execute("DELETE FROM rate_limits WHERE window_ends < now()")
+
+
 def main():
     logging.basicConfig(level=logging.INFO)
     stop = threading.Event()
@@ -110,11 +119,15 @@ def main():
     embedder = Embedder()
     with pool:
         log.info("Worker ready")
+        next_cleanup = 0.0
         while not stop.is_set():
             try:
+                if time.monotonic() >= next_cleanup:
+                    cleanup()
+                    next_cleanup = time.monotonic() + CLEANUP_SECONDS
                 busy = run_once(embedder)
             except Exception:
-                log.exception("Could not reach the job queue")
+                log.exception("Could not reach the database")
                 busy = False
             if not busy:
                 stop.wait(POLL_SECONDS)
