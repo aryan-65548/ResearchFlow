@@ -182,6 +182,16 @@ def _use_code(conn, user_id: UUID, purpose: Purpose, code: str) -> bool:
     return True
 
 
+def _limit_mail(request: Request, email: str):
+    ratelimit.hit(f"mail:ip:{ratelimit.client_ip(request)}", limit=20, minutes=60)
+    ratelimit.hit(f"mail:email:{email}", limit=5, minutes=60)
+
+
+def _limit_guesses(request: Request, email: str):
+    ratelimit.hit(f"guess:ip:{ratelimit.client_ip(request)}", limit=50, minutes=15)
+    ratelimit.hit(f"guess:email:{email}", limit=10, minutes=15)
+
+
 @router.post("/register", status_code=201)
 def register(credentials: Credentials, response: Response) -> User:
     password_hash = hash_password(credentials.password)
