@@ -77,3 +77,45 @@ def current_user(session: Annotated[str | None, Cookie()] = None) -> User:
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
+
+
+@router.post("/register", status_code=201)
+def register(credentials: Credentials, response: Response) -> User:
+    password_hash = hash_password(credentials.password)
+    with pool.connection() as conn:
+        row = conn.execute(
+            "INSERT INTO users (email, password_hash) VALUES (%s, %s)"
+            " ON CONFLICT (email) DO NOTHING RETURNING id, email",
+            (credentials.email, password_hash),
+        ).fetchone()
+        if not row:
+            raise HTTPException(409, "An account with this email already exists")
+        _start_session(conn, row["id"], response)
+    return User(**row)
+
+
+@router.post("/login")
+def login(credentials: Credentials, response: Response) -> User:
+    with pool.connection() as conn:
+        row = conn.execute(
+            "SELECT id, email, password_hash FROM users WHERE email = %s", (credentials.email,)
+        ).fetchone()
+    valid = verify_password(credentials.password, row["password_hash"] if row else _DUMMY_HASH)
+    if not row or not valid:
+        raise HTTPException(401, "Wrong email or password")
+    with pool.connection() as conn:
+        _start_session(conn, row["id"], response)
+    return User(id=row["id"], email=row["email"])
+
+
+@router.post("/logout", status_code=204)
+def logout(response: Response, session: Annotated[str | None, Cookie()] = None):
+    if session:
+        with pool.connection() as conn:
+            conn.execute("DELETE FROM sessions WHERE token_hash = %s", (_hash_token(session),))
+    response.delete_cookie(COOKIE, httponly=True, secure=COOKIE_SECURE, samesite="lax")
+
+
+@router.get("/me")
+def me(user: CurrentUser) -> User:
+    return user
