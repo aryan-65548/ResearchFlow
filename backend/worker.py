@@ -38,3 +38,39 @@ def claim() -> dict | None:
             """,
             (CLAIM_MINUTES,),
         ).fetchone()
+
+
+def extract(data: bytes) -> tuple[int, list[tuple[int, str]]]:
+    """Returns the page count and (page, text) chunks. Raises ValueError if the PDF is unusable."""
+    try:
+        loader = PDFLoader(data, max_pages=MAX_PDF_PAGES)
+    except fitz.FileDataError:
+        raise ValueError("This PDF is damaged and cannot be read") from None
+    splitter = Chunker().splitter
+    # Splitting page by page gives every chunk exactly one page to cite.
+    return loader.page_count, [
+        (page, text) for page, page_text in loader.pages for text in splitter.split_text(page_text)
+    ]
+
+
+def process(job: dict, embedder: Embedder):
+    with pool.connection() as conn:
+        file = conn.execute("SELECT data FROM paper_files WHERE paper_id = %s", (job["id"],)).fetchone()
+    if not file:
+        return  # The user deleted the paper after it was claimed.
+
+    page_count, chunks = extract(file["data"])
+    embeddings = embedder.embed_texts([text for _, text in chunks])
+
+    with pool.connection() as conn:
+        still_ours = conn.execute(
+            "UPDATE papers SET status = 'ready', page_count = %s, error = NULL"
+            " WHERE id = %s AND claim_id = %s AND status = 'processing'",
+            (page_count, job["id"], job["claim_id"]),
+        ).rowcount
+        if not still_ours:
+            return
+        conn.execute("DELETE FROM chunks WHERE paper_id = %s", (job["id"],))
+        with conn.cursor().copy("COPY chunks (paper_id, ordinal, page, text, embedding) FROM STDIN") as copy:
+            for ordinal, ((page, text), embedding) in enumerate(zip(chunks, embeddings, strict=True)):
+                copy.write_row((job["id"], ordinal, page, text, str(embedding)))
