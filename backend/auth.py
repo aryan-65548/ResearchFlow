@@ -261,12 +261,43 @@ def login(body: Credentials, request: Request, response: Response) -> User:
     return user
 
 
+@router.post("/refresh")
+def refresh(response: Response, refresh: Annotated[str | None, Cookie()] = None) -> User:
+    """Swaps the refresh token for a new one and issues a new access token."""
+    old = _hash_token(refresh or "")
+    token = secrets.token_urlsafe(32)
+    with pool.connection() as conn:
+        row = conn.execute(
+            "UPDATE sessions s SET token_hash = %s, previous_hash = token_hash, rotated_at = now(),"
+            " expires_at = now() + make_interval(days => %s)"
+            " FROM users u WHERE u.id = s.user_id AND token_hash = %s AND expires_at > now()"
+            " RETURNING u.id, u.email",
+            (_hash_token(token), SESSION_DAYS, old),
+        ).fetchone()
+        if row:
+            _set_cookie(response, REFRESH, token, timedelta(days=SESSION_DAYS))
+        else:
+            row = conn.execute(
+                "SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id"
+                " WHERE previous_hash = %s AND rotated_at > now() - make_interval(secs => %s)",
+                (old, REUSE_GRACE_SECONDS),
+            ).fetchone()
+            if not row:
+                conn.execute("DELETE FROM sessions WHERE previous_hash = %s", (old,))
+    if not row:
+        raise HTTPException(401, "Not logged in")
+    user = User(**row)
+    _set_access(response, user)
+    return user
+
+
 @router.post("/logout", status_code=204)
-def logout(response: Response, session: Annotated[str | None, Cookie()] = None):
-    if session:
+def logout(response: Response, refresh: Annotated[str | None, Cookie()] = None):
+    if refresh:
+        token_hash = _hash_token(refresh)
         with pool.connection() as conn:
-            conn.execute("DELETE FROM sessions WHERE token_hash = %s", (_hash_token(session),))
-    response.delete_cookie(COOKIE, httponly=True, secure=COOKIE_SECURE, samesite="lax")
+            conn.execute("DELETE FROM sessions WHERE token_hash = %s OR previous_hash = %s", (token_hash, token_hash))
+    _clear_cookies(response)
 
 
 @router.get("/me")
