@@ -116,3 +116,26 @@ def test_papers_are_private(alice, new_user):
     assert upload(anonymous).status_code == 401
     assert anonymous.get("/papers").status_code == 401
     assert anonymous.get(f"/papers/{paper}/file").status_code == 401
+
+
+def test_ingestion_keeps_page_numbers(alice):
+    paper = upload(alice).json()
+    assert paper["status"] == "queued"
+    assert worker.run_once(FakeEmbedder())
+    assert not worker.run_once(FakeEmbedder())
+    done = alice.get(f"/papers/{paper['id']}").json()
+    assert (done["status"], done["page_count"]) == ("ready", 3)
+    assert sql("SELECT page, text FROM chunks ORDER BY ordinal") == [
+        {"page": 1, "text": "Attention is all you need."},
+        {"page": 3, "text": "Results on page three."},
+    ]
+
+
+def test_same_upload_twice_creates_no_duplicates(alice):
+    first = upload(alice).json()
+    worker.run_once(FakeEmbedder())
+    again = upload(alice, filename="renamed.pdf").json()
+    assert (again["id"], again["status"]) == (first["id"], "ready")
+    assert not worker.run_once(FakeEmbedder())
+    assert len(alice.get("/papers").json()) == 1
+    assert sql("SELECT count(*) AS n FROM chunks")[0]["n"] == 2
