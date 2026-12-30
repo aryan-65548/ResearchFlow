@@ -139,3 +139,32 @@ def test_same_upload_twice_creates_no_duplicates(alice):
     assert not worker.run_once(FakeEmbedder())
     assert len(alice.get("/papers").json()) == 1
     assert sql("SELECT count(*) AS n FROM chunks")[0]["n"] == 2
+
+
+def test_delete_removes_everything(alice):
+    paper = upload(alice).json()["id"]
+    worker.run_once(FakeEmbedder())
+    assert alice.delete(f"/papers/{paper}").status_code == 204
+    for table in ("papers", "paper_files", "chunks"):
+        assert sql(f"SELECT count(*) AS n FROM {table}")[0]["n"] == 0
+
+
+def test_upload_limits(alice, monkeypatch):
+    assert upload(alice, b"<html>").status_code == 415
+    assert upload(alice, filename="nul\x00.pdf").status_code == 422
+    monkeypatch.setattr("backend.papers.MAX_PDF_BYTES", 100)
+    assert upload(alice).status_code == 413
+    assert alice.get("/papers").json() == []
+
+
+@pytest.mark.parametrize("data, message", [
+    (make_pdf(""), "scanned"),
+    (b"%PDF-1.7 garbage", "damaged"),
+    (make_pdf("x", encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="pw", owner_pw="pw"), "password"),
+    (make_pdf(*["x"] * 501), "501 pages"),
+])
+def test_unusable_pdf_fails_with_a_reason(alice, data, message):
+    paper = upload(alice, data).json()["id"]
+    worker.run_once(FakeEmbedder())
+    result = alice.get(f"/papers/{paper}").json()
+    assert result["status"] == "failed" and message in result["error"]
