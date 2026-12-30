@@ -8,17 +8,18 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from backend.auth import CurrentUser
-from backend.config import MAX_PDF_BYTES
+from backend.config import MAX_PDF_BYTES, MAX_USER_BYTES
 from backend.db import pool
 
 router = APIRouter(prefix="/papers", tags=["papers"])
 
-COLUMNS = "id, filename, status, page_count, error, created_at"
+COLUMNS = "id, filename, size_bytes, status, page_count, error, created_at"
 
 
 class Paper(BaseModel):
     id: UUID
     filename: str
+    size_bytes: int
     status: Literal["queued", "processing", "ready", "failed"]
     page_count: int | None
     error: str | None
@@ -47,10 +48,21 @@ async def upload(
 
 
 def _store(user_id: UUID, filename: str, data: bytes) -> Paper:
+    sha256 = hashlib.sha256(data).digest()
     with pool.connection() as conn:
+        # Locking the user makes parallel uploads take turns, so they cannot pass the limit together.
+        conn.execute("SELECT FROM users WHERE id = %s FOR UPDATE", (user_id,))
+        used = conn.execute(
+            "SELECT coalesce(sum(size_bytes), 0) AS n FROM papers WHERE user_id = %s AND sha256 <> %s",
+            (user_id, sha256),
+        ).fetchone()["n"]
+        if used + len(data) > MAX_USER_BYTES:
+            raise HTTPException(
+                413, f"This upload would exceed your {MAX_USER_BYTES // 2**20} MB of storage. Delete a paper first."
+            )
         row = conn.execute(
             f"""
-            INSERT INTO papers AS p (user_id, sha256, filename) VALUES (%s, %s, %s)
+            INSERT INTO papers AS p (user_id, sha256, filename, size_bytes) VALUES (%s, %s, %s, %s)
             ON CONFLICT (user_id, sha256) DO UPDATE SET
                 status = CASE p.status WHEN 'failed' THEN 'queued' ELSE p.status END,
                 attempts = CASE p.status WHEN 'failed' THEN 0 ELSE p.attempts END,
@@ -58,7 +70,7 @@ def _store(user_id: UUID, filename: str, data: bytes) -> Paper:
                 error = CASE p.status WHEN 'failed' THEN NULL ELSE p.error END
             RETURNING {COLUMNS}
             """,
-            (user_id, hashlib.sha256(data).digest(), filename),
+            (user_id, sha256, filename, len(data)),
         ).fetchone()
         conn.execute(
             "INSERT INTO paper_files VALUES (%s, %s) ON CONFLICT DO NOTHING", (row["id"], data)
